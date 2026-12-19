@@ -1,0 +1,8 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="DirectXTK/DirectXTK_Desktop_2026.vcxproj" />
+  <Project Path="TKSamp01.vcxproj" />
+</Solution>
