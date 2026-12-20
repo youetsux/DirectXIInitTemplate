@@ -9,6 +9,35 @@ WaterSurface::WaterSurface(const WaterGridSettings& settings)
     world = DirectX::SimpleMath::Matrix::Identity;
     totalTime = 0.0f;
 
+    waveParameters =
+    {
+        {
+            DirectX::SimpleMath::Vector2(1.0f, 0.2f),
+            0.16f,
+            4.5f,
+            0.70f
+        },
+        {
+            DirectX::SimpleMath::Vector2(-0.5f, 1.0f),
+            0.10f,
+            2.8f,
+            0.50f
+        },
+        {
+            DirectX::SimpleMath::Vector2(1.0f, -1.0f),
+            0.055f,
+            1.6f,
+            0.35f
+        },
+        {
+            DirectX::SimpleMath::Vector2(-1.0f, -0.5f),
+            0.025f,
+            0.9f,
+            0.25f
+        }
+    };
+    NormalizeWaveDirections();
+
     if (settings.width < 2 ||
         settings.depth < 2 ||
         settings.cellSize <= 0.0f)
@@ -95,11 +124,6 @@ void WaterSurface::Update(float elapsedTime)
 
     totalTime += elapsedTime;
 
-    const float waveHeight = 0.35f;
-    const float waveNumberX = 1.2f;
-    const float waveNumberZ = 0.7f;
-    const float waveSpeed = 2.0f;
-
     for (unsigned int z = 0; z < gridSettings.depth; z++)
     {
         for (unsigned int x = 0; x < gridSettings.width; x++)
@@ -107,11 +131,30 @@ void WaterSurface::Update(float elapsedTime)
             unsigned int vertexIndex = z * gridSettings.width + x;
             WaterVertex& vertex = vertices[vertexIndex];
 
-            float phase =
-                vertex.position.x * waveNumberX +
-                vertex.position.z * waveNumberZ +
-                totalTime * waveSpeed;
-            float height = std::sin(phase) * waveHeight;
+            float height = 0.0f;
+
+            for (unsigned int waveIndex = 0;
+                waveIndex < waveParameters.size();
+                waveIndex++)
+            {
+                const WaveParameter& wave =
+                    waveParameters[waveIndex];
+
+                if (wave.wavelength <= 0.0f)
+                {
+                    continue;
+                }
+
+                float waveNumber =
+                    DirectX::XM_2PI / wave.wavelength;
+                float distance =
+                    vertex.position.x * wave.direction.x +
+                    vertex.position.z * wave.direction.y;
+                float phase = waveNumber *
+                    (distance + totalTime * wave.speed);
+
+                height += std::sin(phase) * wave.amplitude;
+            }
 
             heights[vertexIndex] = height;
             vertex.position.y = height;
@@ -169,6 +212,19 @@ void WaterSurface::Update(float elapsedTime)
     }
 }
 
+void WaterSurface::SetWaveParameters(
+    const std::vector<WaveParameter>& newWaveParameters)
+{
+    waveParameters = newWaveParameters;
+    NormalizeWaveDirections();
+    Update(0.0f);
+}
+
+const std::vector<WaveParameter>& WaterSurface::GetWaveParameters() const
+{
+    return waveParameters;
+}
+
 const WaterVertex* WaterSurface::GetVertices() const
 {
     return vertices.data();
@@ -197,4 +253,28 @@ const WaterGridSettings& WaterSurface::GetGridSettings() const
 const DirectX::SimpleMath::Matrix& WaterSurface::GetWorld() const
 {
     return world;
+}
+
+void WaterSurface::NormalizeWaveDirections()
+{
+    for (unsigned int waveIndex = 0;
+        waveIndex < waveParameters.size();
+        waveIndex++)
+    {
+        WaveParameter& wave = waveParameters[waveIndex];
+        float directionLength = std::sqrt(
+            wave.direction.x * wave.direction.x +
+            wave.direction.y * wave.direction.y
+        );
+
+        if (directionLength > 0.0f)
+        {
+            wave.direction.x /= directionLength;
+            wave.direction.y /= directionLength;
+        }
+        else
+        {
+            wave.direction = DirectX::SimpleMath::Vector2::UnitX;
+        }
+    }
 }

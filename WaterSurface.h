@@ -18,6 +18,14 @@ struct WaterVertex
     DirectX::SimpleMath::Vector2 textureCoordinate;
 };
 
+struct WaveParameter
+{
+    DirectX::SimpleMath::Vector2 direction;
+    float amplitude;
+    float wavelength;
+    float speed;
+};
+
 class WaterSurface
 {
 public:
@@ -25,6 +33,10 @@ public:
 
     bool IsValid() const;
     void Update(float elapsedTime);
+
+    void SetWaveParameters(
+        const std::vector<WaveParameter>& newWaveParameters);
+    const std::vector<WaveParameter>& GetWaveParameters() const;
 
     const WaterVertex* GetVertices() const;
     unsigned int GetVertexCount() const;
@@ -40,6 +52,9 @@ private:
     std::vector<WaterVertex> vertices;
     std::vector<unsigned int> indices;
     std::vector<float> heights;
+    std::vector<WaveParameter> waveParameters;
     DirectX::SimpleMath::Matrix world;
     float totalTime;
+
+    void NormalizeWaveDirections();
 };
