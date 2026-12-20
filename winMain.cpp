@@ -16,7 +16,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         return -1;
     }
 
-    WaterSurface waterSurface;
+    WaterGridSettings waterGridSettings =
+    {
+        32,
+        32,
+        0.25f
+    };
+    WaterSurface waterSurface(waterGridSettings);
 
     if (!WaterRenderer::Initialize(waterSurface))
     {
@@ -24,9 +30,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         return -1;
     }
 
+    ULONGLONG previousTime = GetTickCount64();
+
     while (myWindows::ProcessMessage())
     {
-        // 今後、ここにゲームの更新処理を書く。
+        ULONGLONG currentTime = GetTickCount64();
+        float elapsedTime =
+            static_cast<float>(currentTime - previousTime) / 1000.0f;
+        previousTime = currentTime;
+
+        waterSurface.Update(elapsedTime);
 
         Direct3D::BeginDraw();
 
