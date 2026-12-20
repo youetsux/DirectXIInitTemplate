@@ -1,6 +1,8 @@
 ﻿#include "pch.h"
 #include "myWindows.h"
 #include "Direct3D.h"
+#include "WaterSurface.h"
+#include "WaterRenderer.h"
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
 {
@@ -14,17 +16,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         return -1;
     }
 
+    WaterSurface waterSurface;
+
+    if (!WaterRenderer::Initialize(waterSurface))
+    {
+        Direct3D::Release();
+        return -1;
+    }
+
     while (myWindows::ProcessMessage())
     {
         // 今後、ここにゲームの更新処理を書く。
 
         Direct3D::BeginDraw();
 
-        // 今後、ここに描画処理を書く。
+        WaterRenderer::Draw(waterSurface);
 
         Direct3D::EndDraw();
     }
 
+    WaterRenderer::Release();
     Direct3D::Release();
 
     return 0;
