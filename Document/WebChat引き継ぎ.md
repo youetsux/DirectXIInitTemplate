@@ -1,537 +1,132 @@
-﻿# TKSamp01 開発履歴・現状・今後の計画
+﻿# DirectXIInitTemplate｜水面描画の引き継ぎ
 
-更新日：2026年12月21日
+2026年12月21日更新　｜　実装の基準は `master` の `cf8e117`（ゲルストナー波）
 
-## 1. この文書の目的
+## まずここから
 
-この文書は、ローカルで進めているDirectX11／DirectXTKプロジェクト `TKSamp01` を、Web版ChatGPTなど別のチャットへ引き継ぐための資料である。
+`TKSamp01.slnx` があるフォルダを基準に読む。フォルダ名やドライブが変わってもよい。
 
-元の `AGENTS.md` には作業開始前の状態が多く残っているため、現在の実装状況についてはこの文書を優先して参照すること。ただし、コーディング規約や授業方針は引き続き `AGENTS.md` に従う。
+**現在地**　タイル状の海底に半透明の水面を重ねている。CPUで4本のGerstner波を合成して大きな波の形を作り、ピクセルシェーダーで10本のさざ波を法線に加えている。スペキュラー、フレネル、空の簡易反射、上下のカメラ操作まで実装済み。
 
-## 2. 作業対象
+**最後の話題は風向き。** さざ波はおおむねワールドの +Z に進むように10本の方向を直接指定している。風向きや風速を一括で指定する変数はまだない。大波は4本それぞれ別の方向を持つ。次の実装は未決定。
+
+**見た目の課題**　大きな波の尖った峰を残しつつ、近くでは細かくざらつき、遠くでは細部がなじむ広い海に見せたい。背景・海底・水面は現在すべて青系で、通常表示だけでは反射の強さを見分けにくい。まず `F` で反射率を切り分ける。
+
+| 同じフォルダの資料 | 内容 |
+| --- | --- |
+| [WaterGuide.pdf](WaterGuide.pdf) | 水面の作り方を順に読む。Gerstner波の原理、法線、描画まで |
+| [WaterGuide.docx](WaterGuide.docx) | 上記の編集用原稿 |
+| [Gerstner.html](Gerstner.html) | ブラウザで開いて波の動きを確認できるデモ |
+
+## 移動して起動する
+
+1. `TKSamp01.slnx`、`TKSamp01.vcxproj`、直下のソースとHLSL、`DirectXTK/`、`Document/` を同じ構成で持っていく。DirectXTKはソース同梱で、入力処理も `Input.h/.cpp` に組み込み済み。元の入力サンプルのZIPは不要。
+2. WindowsでVisual Studio 2026の「C++ によるデスクトップ開発」、MSVC v145、Windows SDKを用意する。確認環境はC++20、SDK 10.0.26100.0。`GameInput.h` と `gameinput.lib` を使用する。
+3. `TKSamp01.slnx` を開き、スタートアッププロジェクトを `TKSamp01`、構成を `Debug / x64` にしてビルドする。DirectXTKはプロジェクト参照でビルドされる。
+4. `x64/Debug/TKSamp01.exe` の隣に `WaterVS.hlsl` と `WaterPS.hlsl` があることを確認して起動する。2ファイルはビルド時に更新分がコピーされる。
+
+Visual Studioの開発者用PowerShellでビルドする場合は、ソリューションのあるフォルダで次を実行する。
+
+```powershell
+MSBuild.exe .\TKSamp01.slnx /m /p:Configuration=Debug /p:Platform=x64
+```
+
+**移動前の検証**　`cf8e117` のGit管理ファイルだけを別フォルダに展開し、生成済みのファイルがない状態から x64 Debug のビルドに成功した（警告0、エラー0）。出力先にコピーされたHLSLも、Windows SDKの `fxc` で `VSMain`、`PSMain`、`PSSeabed` の3本を個別にコンパイルできた。この検証では移動先の実機での表示・入力は未確認。
+
+### 動作を見分ける手順
+
+アプリのウィンドウを手前にして操作する。初期カメラは `(0, 5, 7)`、注視点は原点。通常表示、さざ波ありで始まる。
+
+| 操作 | 期待する変化 |
+| --- | --- |
+| ↑ を押し続ける | 原点までの距離を保って上から見下ろす。仰角の上限は85° |
+| ↓ を押し続ける | 水面すれすれまで下がる。仰角の下限は5° |
+| F を押す | 反射率だけを白黒で表示する。白いほど反射が強い。もう一度押すと戻る |
+| R を押す | さざ波の有無を切り替える。大波の輪郭と動きは残る |
+
+`R` でさざ波を切り、`F` を押してから上下に動かすと、大波の面ごとに反射率が変わるのが分かる。浅い角度ほど全体に白くなりやすい。`F` を戻し、同じ角度で `R` を切り替えると細かい光の粒を比較できる。
+
+起動できない場合はVisual Studioの出力ウィンドウを確認する。`ShaderPipeline.cpp` は実行ファイルの場所からHLSLを探し、`D3DCompileFromFile` で実行時にコンパイルする。C++のビルドが成功してもHLSLのエラーは起動時に出る。編集するのはプロジェクト直下のHLSLで、出力先はコピー。
+
+## どこを読むか
+
+| 変更したい箇所 | ファイルと役割 |
+| --- | --- |
+| 操作、カメラ、格子の細かさ | `winMain.cpp` が入力、経過時間、視点、更新と描画の順を管理。`Input.cpp` がGameInputを扱う |
+| 大波の形、速さ、方向 | `WaterSurface.cpp` のコンストラクタと `Update`。`WaterSurface.h` の `WaveParameter` が1本分 |
+| さざ波の方向と密度 | `WaterPS.hlsl` の `ripples` と `GetRippleSlope` |
+| 水色、光源、海底、合成順 | `WaterRenderer.cpp` で定数・描画状態・描画順を設定 |
+| 反射、光の粒、透明度 | `WaterVS.hlsl` の `VSMain` と `WaterPS.hlsl` の `PSMain`、海底は `PSSeabed` |
+| GPUへの転送 | `MeshBuffer.cpp`、`ConstantBuffer.h`、`TextureResource.cpp` |
+| 描画の土台 | `Direct3D.cpp` がデバイス、深度、画面クリアと表示を担当。`ShaderPipeline.cpp` がシェーダーと描画状態を管理 |
+
+毎フレーム `Input::Update` → キー判定と視点変更 → `waterSurface.Update` → `Direct3D::BeginDraw` → `WaterRenderer::Draw` → `Direct3D::EndDraw` の順。終了時は `Input` → `WaterRenderer` → `Direct3D` の順で解放する。`RenderObject` は描画に使うリソースへの参照のみを持ち、所有側が解放する。
+
+## 波と反射の仕組み
+
+### 大波は頂点を動かす
+
+格子は63×63頂点、間隔0.125、幅と奥行きは各7.75。3,969頂点、7,688三角形。静止時の水面は Y = 0、海底は Y = −0.65。毎フレーム格子の元の位置から計算するので、前フレームの変位は蓄積しない。
+
+| 波 | 設定方向 (X, Z) | 振幅 A（倍率適用後） | 波長 λ | 速さ |
+| --- | --- | ---: | ---: | ---: |
+| 1 | (1, 0.2) | 0.248 | 4.5 | 0.70 |
+| 2 | (−0.5, 1) | 0.155 | 2.8 | 0.50 |
+| 3 | (1, −1) | 0.08525 | 1.6 | 0.35 |
+| 4 | (−1, −0.5) | 0.03875 | 0.9 | 0.25 |
+
+各波の方向を正規化したものを D、元の頂点を P、秒数を t とする。次の変位を4本分足す。
 
 ```text
-D:\DirectXTKProjects\TKSamp01
+k  = 2π / λ
+θ  = k × (dot(P.xz, D) + speed × t)
+Δy  = A × sin(θ)
+Δxz = D × Q × A × cos(θ)
 ```
 
-開発環境と主要設定は次のとおり。
+上下に動かすだけなら滑らかな正弦波になる。そこへ横移動を加えると、峰の両側にある頂点が峰に寄り、谷では離れる。これで峰が細く尖る。`steepness` が横移動の倍率 Q で、現在は1.0。0にすると上下だけの波に戻せる。法線は変位の微分から求めた2本の接線を使い、`normalize(tangentZ × tangentX)` の順で上向きにする。
 
-- Windows
-- Visual Studio 2026
-- C++20
-- プラットフォームツールセット v145
-- 主な確認構成は x64 Debug
-- DirectXTKはプロジェクト内にソースを同梱し、プロジェクト参照で静的リンク
-- `d3d11.lib` と `d3dcompiler.lib` をリンク
-- x64 Debug／Releaseではプリコンパイル済みヘッダー `pch.h` を使用
+初期振幅には `amplitudeScale = 1.55` を掛けている。`SetWaveParameters` に渡した振幅には再適用されない。現在の振幅の合計は0.527なので、最も低くなる場合でも海底まで0.123以上ある。振幅や尖りを上げる場合は、海底へのめり込みと三角形の折り返しを別々に確認する。
 
-## 3. 開発上の重要な方針
+### さざ波は法線だけを変える
 
-- 説明、進捗、コメントは日本語で記述する。
-- ラムダ式、三項演算子、`ComPtr` は使用しない。
-- COMリソースは生ポインタと明示的な `Release()` で管理する。
-- 新規C++ファイルはUTF-8 BOMを基本とする。
-- HLSLは実行時コンパイルの都合によりUTF-8 BOMなしとする。
-- 新規cppでは `pch.h` を最初にインクルードする。
-- 単一のシステムはnamespace、複数インスタンスが必要な描画データはクラスを使用する。
-- `myWindows.h / myWindows.cpp` は、明示的な依頼がない限り変更しない。
-- 未指示の設定変更、大規模な名前変更、機能削除は行わない。
-- 教材用途のため、処理の流れを追える単純さを優先する。
-- 描画基盤の共通化は一旦終了し、今後は水面表現を優先する。
-- 波形は現在CPU計算。GPUへ移す場合は、まず頂点シェーダーで同じ式を再現する方針。
-- FFT、流体シミュレーション、外部モデル読み込みなどはまだ追加しない。
+`GetRippleSlope` はワールド座標のXZから、波長0.048〜0.296の10本の波の傾きを計算する。傾きを合計し、大波の法線を傾けて正規化する。これで格子の間隔より細かい波も光の変化として表せる。`R` は `rippleStrength` を0と1で切り替える。計算自体は残るので、速度比較にはそのまま使えない。
 
-## 4. ここまでの構築履歴
+1ピクセルに入る周期数の目安を `fwidth(cycles)` で求め、0.18〜0.48の範囲で波の寄与を弱めている。遠方や浅い角度で細部がつぶれるときのちらつき対策。距離に応じて波長そのものを変える処理は入っていない。
 
-### 4.1 Win32ウィンドウ
+**風向きを扱うときの注意**　大波の位相は `距離 + 速さ × 時間` なので、同じ峰を追うと −D に動く。さざ波は `距離 − 速さ × 時間` なので +D に動く。両者に同じ方向ベクトルをそのまま渡すと逆進する。風が吹いていく向きを基準にするなら、この符号を先にそろえる。
 
-既存の `myWindows` namespaceを使用している。
+### 海底の上に水面を重ねる
 
-公開APIは次のとおり。
+1. 4頂点の海底に64×64の市松模様を繰り返して不透明で描く。
+2. 水面では法線 N と水面からカメラへ向かう V を使い、`F = 0.02 + 0.98 × (1 − saturate(dot(N,V)))⁵` で反射率を求める。正面で約2%、すれすれで最大100%になる。距離は式に直接入らない。
+3. `reflect(-V, N)` のY成分から水平線の白と上空の青を補間する。水の色とこの空の色を反射率で混ぜ、Blinn–Phongの光を足す。指数96、強度0.8。水色はRGBAで `(0.02, 0.42, 0.62, 0.32)`。
+4. 不透明度を `lerp(0.32, 1.0, F)` とし、`ONE / INV_SRC_ALPHA` で合成する。水の色には既にアルファが掛かっている。`F` 表示中は海底描画と半透明合成を省く。
 
-```cpp
-namespace myWindows
-{
-    bool Initialize(int width, int height);
-    bool ProcessMessage();
-    HWND GetHandle();
-}
-```
+海底が見えるのは透過合成による。屈折による像のゆがみ、シーンの映り込み、キューブマップ、白波、Bloomは未実装。
 
-ウィンドウ生成、クライアント領域調整、メッセージ処理は既存コードを維持している。
+### バッファを変えるとき
 
-過去に日本語コメントの文字化けを修正し、現在はUTF-8 BOMで正常に表示されている。
+- 水面の頂点は毎フレーム `Dynamic` と `Map(WRITE_DISCARD)` で書き換える。海底の頂点とインデックスは固定。
+- 定数バッファは2本とも `Default` と `UpdateSubresource` を使用。`ConstantBuffer.h` は `Dynamic` にも対応している。
+- `b0` は視点投影行列、カメラ位置、光源方向。`b1` は水色、ワールド行列、フレネル表示フラグ、時刻、さざ波の強さ、パディング。各96バイト。変更時は `WaterRenderer.cpp` と両方のHLSLで並びと型を合わせ、16バイト単位を守る。
 
-### 4.2 Direct3D描画基盤
+## 次に検討すること
 
-`Direct3D.h / Direct3D.cpp` を作成した。
+以下は候補で、実装の決定はまだない。一度に一つずつ比較する。
 
-`Direct3D` namespaceが次のリソースを管理する。
+- **風向き**　まず大波を保ったまま、さざ波10本の方向をまとめて回す。中心の向きと各波のばらつきを分けると、風向きだけを変えた見た目を確認できる。
+- **細かい波と遠近感**　今の10本の傾斜計算を、繰り返し可能な法線マップの複数回サンプリングに置き換えて比較する案がある。MipMapは縮小画像を選んで細部を平均化する。遠くの波長を意図的に短く見せる演出は別途検討する。現在の `TextureResource.cpp` は `MipLevels = 1` で、海底用のテクスチャのみ。大波の頂点変位は輪郭に効くため残す。
+- **反射の見分けやすさ**　背景か海底の色を一つだけ変え、同じ仰角で通常表示と `F` 表示を比較する。色の変更は本体には未反映。
 
-- `ID3D11Device`
-- `ID3D11DeviceContext`
-- `IDXGISwapChain`
-- `ID3D11RenderTargetView`
-- 深度バッファ
-- `ID3D11DepthStencilView`
-- `D3D11_VIEWPORT`
+## 開発時の取り決め
 
-主なAPIは次のとおり。
+- まず実ファイルと差分を確認する。相談のときは説明にとどめ、実装依頼を受けたら小さな単位で変更して x64 Debug を確認する。
+- 説明・進捗・コメントは日本語。数式は何がどう動くかと一緒に説明する。資料の本文に対象読者のラベルは入れない。
+- C++の新規ファイルはUTF-8 BOM付き、HLSLはUTF-8 BOMなし。新規cppは `pch.h` を最初に読み込む。
+- ラムダ式、三項演算子、`ComPtr` は使わず、COMは生ポインタと明示的な `Release()` で管理する。単一のシステムは名前空間、複数の実体を持つデータはクラスを使う。
+- `myWindows.h/.cpp` は明示された場合だけ変更する。描画基盤の大規模な共通化や設定変更は保留し、水面の見た目を優先する。
 
-```cpp
-namespace Direct3D
-{
-    bool Initialize(HWND hWnd);
-    void Release();
+## 別のチャットで再開するとき
 
-    void BeginDraw();
-    void EndDraw();
-
-    ID3D11Device* GetDevice();
-    ID3D11DeviceContext* GetContext();
-}
-```
-
-`BeginDraw()` で描画先設定、カラークリア、深度クリアを行い、`EndDraw()` で `Present()` を行う。
-
-描画領域は初期化時のWindowsクライアント領域に合わせている。現時点では、実行中のウィンドウサイズ変更、DPI変更、デバイスロストへの再生成処理は未実装。
-
-### 4.3 水面格子メッシュ
-
-`WaterSurface.h / WaterSurface.cpp` に規則格子を実装した。
-
-現在の設定は次のとおり。
-
-```cpp
-WaterGridSettings waterGridSettings =
-{
-    32,
-    32,
-    0.25f
-};
-```
-
-つまり、32×32頂点、1,024頂点の格子である。インデックスは固定で、三角形リストとして描画する。
-
-頂点形式は次のとおり。
-
-```cpp
-struct WaterVertex
-{
-    DirectX::SimpleMath::Vector3 position;
-    DirectX::SimpleMath::Vector3 normal;
-    DirectX::SimpleMath::Vector2 textureCoordinate;
-};
-```
-
-### 4.4 水面描画
-
-`WaterRenderer.h / WaterRenderer.cpp` と、次のHLSLを作成した。
-
-- `WaterVS.hlsl`
-- `WaterPS.hlsl`
-
-現在の描画内容は次のとおり。
-
-- 透視投影
-- 固定カメラ
-- 32×32水面格子
-- CPU更新された頂点位置と法線
-- 64×64の手続き生成した青い市松テクスチャ
-- テクスチャ座標の繰り返し
-- 頂点法線を使用した単純な拡散光
-
-HLSLは実行時に `D3DCompileFromFile()` でコンパイルする。シェーダーファイルは実行ファイルのあるディレクトリから探す。
-
-Visual Studioプロジェクトでは、HLSLを出力ディレクトリへコピーする設定を追加済み。
-
-### 4.5 MeshBuffer
-
-`MeshBuffer.h / MeshBuffer.cpp` を作成した。
-
-次の定型処理を担当する。
-
-- 頂点バッファ生成
-- インデックスバッファ生成
-- 動的頂点バッファの `Map / Unmap`
-- 頂点・インデックスバッファのセット
-- プリミティブトポロジーのセット
-- `DrawIndexed()`
-- リソース解放
-
-水面では動的頂点バッファを使用し、インデックスバッファは不変としている。
-
-### 4.6 ConstantBuffer
-
-`ConstantBuffer.h` に型付きの定数バッファを実装した。
-
-```cpp
-template<class T>
-class ConstantBuffer;
-```
-
-更新方式は2種類から選択できる。
-
-```cpp
-enum class BufferUpdateMode
-{
-    Default,
-    Dynamic
-};
-```
-
-#### Default方式
-
-- `D3D11_USAGE_DEFAULT`
-- `UpdateSubresource()`
-
-#### Dynamic方式
-
-- `D3D11_USAGE_DYNAMIC`
-- `D3D11_CPU_ACCESS_WRITE`
-- `D3D11_MAP_WRITE_DISCARD`
-- `Map / memcpy / Unmap`
-
-使用例：
-
-```cpp
-ConstantBuffer<SceneData> sceneBuffer;
-ConstantBuffer<WorldData> worldBuffer;
-
-sceneBuffer.Initialize(device);
-worldBuffer.Initialize(device, BufferUpdateMode::Dynamic);
-
-sceneBuffer.Update(context, sceneData);
-worldBuffer.Update(context, worldData);
-
-sceneBuffer.SetVertexShader(context, 0);
-worldBuffer.SetVertexShader(context, 1);
-
-worldBuffer.Release();
-sceneBuffer.Release();
-```
-
-定数バッファへ渡す構造体のサイズは16バイト単位である必要がある。`static_assert` で検査している。
-
-### 4.7 ShaderPipeline
-
-`ShaderPipeline.h / ShaderPipeline.cpp` を作成した。
-
-次の処理をまとめている。
-
-- HLSLファイルパス生成
-- 頂点シェーダーのコンパイルと生成
-- ピクセルシェーダーのコンパイルと生成
-- InputLayout生成
-- RasterizerState生成
-- 描画時の一括セット
-- リソース解放
-
-現在の `ShaderPipelineSettings` は比較的詳細な設定を要求する。これをMaterial層などで隠す案も出たが、基盤整理が長くなったため一旦保留している。
-
-今後、必要性が明確になるまでは追加の抽象化を行わない。
-
-### 4.8 TextureResource
-
-`TextureResource.h / TextureResource.cpp` を作成した。
-
-現在はCPUメモリ上の画像データから、次を生成・管理する。
-
-- 不変の `Texture2D`
-- `ShaderResourceView`
-- `SamplerState`
-- ピクセルシェーダーへのセット
-- 描画後のSRV解除
-- リソース解放
-
-現時点では、1ミップ・2D・不変テクスチャの最小実装である。外部画像ファイル読み込みはまだ実装していない。
-
-将来、画像ファイルを使う場合はDirectXTKの `WICTextureLoader` または `DDSTextureLoader` を利用する方針。
-
-### 4.9 RenderObject
-
-`RenderObject.h / RenderObject.cpp` を作成した。
-
-`RenderObject` は次を組み合わせる。
-
-- `MeshBuffer`
-- `ShaderPipeline`
-- 複数の `TextureResource`
-
-重要：`RenderObject` はこれらのGPUリソースを所有しない。参照だけを保持する。
-
-複数テクスチャは `TextureBinding` で指定する。
-
-```cpp
-struct TextureBinding
-{
-    TextureResource* texture;
-    unsigned int textureSlot;
-    unsigned int samplerSlot;
-};
-```
-
-`RenderObject::Draw()` 内で次を行う。
-
-- ShaderPipelineのセット
-- 登録された複数テクスチャのセット
-- MeshBufferの描画
-- 使用したSRVの解除
-- RasterizerStateの解除
-
-定数バッファはデータの種類と更新タイミングが描画対象ごとに異なるため、意図的に `RenderObject` の外へ残している。
-
-### 4.10 CPUによる複数波の合成
-
-`WaterSurface` に `WaveParameter` を追加した。
-
-```cpp
-struct WaveParameter
-{
-    DirectX::SimpleMath::Vector2 direction;
-    float amplitude;
-    float wavelength;
-    float speed;
-};
-```
-
-現在は4本の正弦波をCPUで合成している。
-
-| 波 | 方向 | 振幅 | 波長 | 速度 |
-|---|---|---:|---:|---:|
-| 1 | (1.0, 0.2) | 0.16 | 4.5 | 0.70 |
-| 2 | (-0.5, 1.0) | 0.10 | 2.8 | 0.50 |
-| 3 | (1.0, -1.0) | 0.055 | 1.6 | 0.35 |
-| 4 | (-1.0, -0.5) | 0.025 | 0.9 | 0.25 |
-
-方向ベクトルは設定後に正規化する。波長が0以下の波は更新処理で無視する。
-
-高さ計算の概念は次のとおり。
-
-```cpp
-waveNumber = 2π / wavelength;
-distance = position.x * direction.x
-         + position.z * direction.y;
-phase = waveNumber * (distance + time * speed);
-height += sin(phase) * amplitude;
-```
-
-すべての波を合成した後、左右・前後の高さ差から各頂点の法線を再計算している。
-
-波設定は次のAPIで差し替え・取得できる。
-
-```cpp
-void SetWaveParameters(
-    const std::vector<WaveParameter>& newWaveParameters);
-
-const std::vector<WaveParameter>& GetWaveParameters() const;
-```
-
-## 5. 現在の主なファイル構成
-
-```text
-TKSamp01/
-├─ ConstantBuffer.h
-├─ Direct3D.h
-├─ Direct3D.cpp
-├─ MeshBuffer.h
-├─ MeshBuffer.cpp
-├─ RenderObject.h
-├─ RenderObject.cpp
-├─ ShaderPipeline.h
-├─ ShaderPipeline.cpp
-├─ TextureResource.h
-├─ TextureResource.cpp
-├─ WaterSurface.h
-├─ WaterSurface.cpp
-├─ WaterRenderer.h
-├─ WaterRenderer.cpp
-├─ WaterVS.hlsl
-├─ WaterPS.hlsl
-├─ myWindows.h
-├─ myWindows.cpp
-├─ pch.h
-├─ pch.cpp
-├─ winMain.cpp
-├─ TKSamp01.vcxproj
-├─ TKSamp01.vcxproj.filters
-└─ TKSamp01.slnx
-```
-
-## 6. 現在の処理の流れ
-
-`winMain.cpp` の概念的な流れは次のとおり。
-
-```cpp
-myWindows::Initialize(1024, 768);
-Direct3D::Initialize(myWindows::GetHandle());
-
-WaterSurface waterSurface(waterGridSettings);
-WaterRenderer::Initialize(waterSurface);
-
-while (myWindows::ProcessMessage())
-{
-    waterSurface.Update(elapsedTime);
-
-    Direct3D::BeginDraw();
-    WaterRenderer::Draw(waterSurface);
-    Direct3D::EndDraw();
-}
-
-WaterRenderer::Release();
-Direct3D::Release();
-```
-
-`WaterRenderer::Draw()` の概念的な流れは次のとおり。
-
-```cpp
-waterRenderObject.UpdateVertices(
-    context,
-    waterSurface.GetVertices(),
-    waterSurface.GetVertexCount()
-);
-
-sceneConstantBuffer.Update(context, sceneConstants);
-waterConstantBuffer.Update(context, waterConstants);
-
-sceneConstantBuffer.SetVertexShader(context, 0);
-waterConstantBuffer.SetVertexShader(context, 1);
-waterConstantBuffer.SetPixelShader(context, 1);
-
-waterRenderObject.Draw(context);
-```
-
-## 7. リソース所有と解放順序
-
-現在の主な所有関係は次のとおり。
-
-- `WaterRenderer` namespace
-  - `MeshBuffer waterMesh`
-  - `ShaderPipeline waterPipeline`
-  - `TextureResource waterTexture`
-  - `RenderObject waterRenderObject`
-  - `ConstantBuffer<SceneConstants>`
-  - `ConstantBuffer<WaterConstants>`
-- `RenderObject`
-  - 上記リソースへの非所有参照
-
-解放時は、最初に `RenderObject::Reset()` で参照を外し、その後に各GPUリソースを解放する。
-
-```cpp
-waterRenderObject.Reset();
-waterTexture.Release();
-waterPipeline.Release();
-waterConstantBuffer.Release();
-sceneConstantBuffer.Release();
-waterMesh.Release();
-```
-
-## 8. 最終確認結果
-
-最終確認時点で次を確認済み。
-
-- x64 Debugビルド成功
-- 警告0
-- エラー0
-- 水面の市松テクスチャ表示
-- 複数方向の大きなうねりと細かな波の合成
-- 時間経過による波形移動
-- 合成後の高さに追従した法線と明暗
-- アプリケーションの正常終了
-- 終了後にテストウィンドウが残らないこと
-
-## 9. 現在わかっている制約
-
-- 波形更新と法線計算は毎フレームCPUで行う。
-- 毎フレーム、動的頂点バッファへ全頂点を転送する。
-- 現在の格子は32×32頂点なので、検証用途としては問題ない。
-- 水面の質感は青い市松模様と拡散光のみで、海面らしい反射表現はまだない。
-- スペキュラー反射、フレネル、環境反射、ノーマルマップ、泡は未実装。
-- カメラは固定。
-- ウィンドウの実行中リサイズには未対応。
-- `ShaderPipelineSettings` の記述量は多いが、追加抽象化は一旦保留。
-- `TextureResource` は外部画像ファイル読み込みに未対応。
-- ソースツリー自体はローカルではGitリポジトリとして認識できなかった。ユーザー側には元データを保持したGitがあるとのこと。
-
-## 10. 次に行う作業
-
-描画基盤の整理は一旦終了し、水面表現へ戻る。
-
-次の第一候補は、スペキュラー反射の追加である。
-
-### 推奨する次の小さなステップ
-
-1. `SceneConstants` にカメラ位置とライト方向を追加する。
-2. 16バイト境界を崩さないように定数バッファ構造体を調整する。
-3. `WaterPS.hlsl` で法線、ライト方向、視線方向を使用する。
-4. まずBlinn-Phongまたは単純な鏡面反射を追加する。
-5. ビルドと実行画面でハイライトの移動を確認する。
-
-この段階では、フレネルや環境反射まで一度に追加しない。
-
-### その次の候補
-
-1. フレネル係数を追加する。
-2. 水面色と反射色を視線角度で補間する。
-3. 必要に応じてノーマルマップを追加する。
-4. 外部テクスチャ読み込みをDirectXTKで実装する。
-5. 波形のCPU計算結果と頂点シェーダー計算結果を比較する。
-
-## 11. 中期的な計画
-
-### フェーズA：水面の見た目
-
-- 現在の複合波パラメータを調整
-- スペキュラー反射
-- フレネル効果
-- 水面のベース色と透明感の調整
-- 必要ならノーマルマップ
-
-### フェーズB：周辺環境
-
-- 簡単な空色または環境色
-- 環境反射の検討
-- カメラ操作
-- デバッグ表示
-
-### フェーズC：GPU波形
-
-- `WaveParameter` をGPUへ渡せる構造へ整理
-- 定数バッファで波配列と時間を渡す
-- 頂点シェーダーで高さを計算
-- 頂点シェーダーで法線を求める方法を検討
-- CPU版との見た目と負荷を比較
-
-### フェーズD：高度な方式の比較
-
-- Gerstner Wave
-- 波動方程式
-- FFT
-
-フェーズDは教材として必要性が明確になってから検討する。現時点では実装しない。
-
-## 12. Webチャットへ渡す際の指示文
-
-次の文章と、このMarkdownおよび関連ソースをWebチャットへ渡す。
-
-```text
-添付した「WebChat引き継ぎ.md」を最初から最後まで読み、現在の実装状況と開発方針を把握してください。
-
-作業対象は D:\DirectXTKProjects\TKSamp01 です。
-
-既存のAGENTS.mdに書かれたコーディング規約を維持しつつ、実装済みの状態についてはWebChat引き継ぎ.mdを優先してください。
-
-描画基盤の追加リファクタリングは一旦行わず、次は水面表現を進めます。まず現状を確認し、スペキュラー反射の追加について相談してください。私が実装を依頼するまでは、勝手にファイルを変更しないでください。
-
-説明とソースコードのコメントは日本語にしてください。ラムダ式、三項演算子、ComPtrは使用しないでください。
-```
-
-## 13. 再開時の注意
-
-- まず実ファイルを読み、本文と差異がないか確認する。
-- 実装依頼か相談かを区別し、相談だけの場合はファイルを変更しない。
-- 既存の動作を壊さない小さな変更単位で進める。
-- ビルド可能な環境ではx64 Debugを確認する。
-- 実行確認できない場合は、その旨を明示する。
-- これ以上の共通描画基盤の追加は、実際に重複が発生してから検討する。
-- 次回は水面の話から再開する。
+> `Document/WebChat引き継ぎ.md` と、`winMain.cpp`、`WaterSurface.cpp`、`WaterRenderer.cpp`、`WaterPS.hlsl` を読んでください。Gerstner波とさざ波、フレネル、簡易反射、スペキュラーは実装済みです。最後は風向きと、遠くの波の細かさをどう見せるかを相談していました。まず今の実装を確認し、変更は依頼してから一つずつ進めてください。

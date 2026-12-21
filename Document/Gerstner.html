@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gerstner 波の断面と頂点の軌道</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#14344b;background:#f3f7f8;font:16px/1.65 "Yu Gothic UI",Meiryo,sans-serif}main{max-width:1000px;margin:auto;padding:26px 20px 45px}
+h1{font-size:clamp(22px,4vw,32px);margin:0}p{margin:6px 0 15px}small{color:#006962;font-weight:700;letter-spacing:.06em}section{background:white;border:1px solid #cadae0;border-radius:12px;overflow:hidden}svg{display:block;width:100%;height:auto;color:#17445b;font-size:16px;font-family:inherit}line{stroke-linecap:round}button{color:#123654;border:1px solid #bad1d9;background:white;cursor:pointer;padding:8px 14px;font:inherit;border-radius:8px}
+button:hover{background:#e6f2f4}button:focus-visible,input:focus-visible{outline:3px solid #e38648}#play{background:#006862;color:white;min-width:104px;border:0}
+.controls{padding:16px 22px;border-top:1px solid #d5e3e7;background:#fbfdfe}
+.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0}
+.slide{display:grid;grid-template-columns:138px 1fr 80px;gap:15px;align-items:center;margin:14px 0}
+output{font:17px Consolas,monospace;text-align:right;color:#006862}input{min-width:0;width:100%;accent-color:#00756e}
+.explain{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:18px}h2{font-size:18px;margin:0 0 6px}b{color:#a13b0b}#point{color:#a13b0b;margin-left:auto;white-space:nowrap;font:16px Consolas,monospace}
+pre{font:clamp(12px,1.75vw,16px)/1.65 Consolas,monospace;background:#13334b;color:#e3f8f8;border-radius:8px;padding:12px 16px;margin:6px 0;white-space:pre-wrap}
+@media(max-width:640px){.explain{display:block}.slide{grid-template-columns:106px 1fr 54px;gap:7px}.row{gap:6px}body{font-size:14px}.controls,main{padding:12px}button{padding:6px 9px}#point{margin-left:0;width:100%;text-align:center}h2{margin-top:14px}}
+</style>
+<main>
+<small>水面の実装ガイド　4～6 ページ</small>
+<h1>波が進むとき、頂点はどこへ動く？</h1>
+<p>橙の点は、元の X 座標が 0 の頂点です。再生して、山が左へ進む間にこの点がどこを通るか追ってみましょう。</p>
+<section>
+<svg id="plot" viewBox="0 0 920 348" role="img" aria-label="上段は正弦波、下段は水平移動を加えた波の断面。橙の点が同じ頂点を示す。"></svg>
+<div class="controls">
+<div class="row"><button id="play">再生</button><button id="step">2 秒進める</button><button id="reset">初期値に戻す</button><span id="point"></span></div>
+<div class="slide"><label for="tm">時刻 t</label><input id="tm" type="range" min="0" max="8" value="0" step="0.01"><output id="tout" for="tm"></output></div>
+<div class="slide"><label for="q">水平移動の倍率 Q</label><input id="q" type="range" min="0" max="1.5" value="1" step="0.01"><output id="qout" for="q"></output></div>
+</div>
+</section>
+<div class="explain"><div>
+<h2>高さを変えずに波頭を尖らせる</h2>
+<p>停止中に Q を 0 から 1 へ動かします。山の両側の点が集まり、谷の両側の点が離れます。どの点も縦の位置は変わりません。</p>
+<p><b>2 秒進める</b>を押すたびに、橙の点は軌道を 4 分の 1 周します。8 秒で元の位置に戻ります。</p></div>
+<div><h2>1 本の波の式</h2>
+<pre>phase = (2π / 4) × (x₀ + 0.5 × t)
+x = x₀ + Q × 0.4 × cos(phase)
+y =      0.4 × sin(phase)</pre>
+<p>振幅は 0.4、波長は 4、速さは毎秒 0.5。x₀ は変形前の位置です。Q が 1 のとき、頂点の軌道は半径 0.4 の円です。</p></div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),tm=$('tm'),q=$('q'),play=$('play');
+let t=0,running=false,previous=0;
+const scale=94, ox=460, blue='#176b9b', green='#00796e', red='#c54b10';
+const fixed=x=>(Math.abs(x)<0.0005?0:x).toFixed(3);
+function position(x0,Q,time){
+ const phase=Math.PI/2*(x0+.5*time);
+ return [x0+Q*.4*Math.cos(phase),.4*Math.sin(phase)];
+}
+function plot(){
+ let s='',Q=Number(q.value);
+ function label(x,y,str,c){s+='<text x="'+x+'" y="'+y+'" fill="'+c+'">'+str+'</text>'}
+ function circle(x,y,r,c){s+='<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>'}
+ for (let j=0;j<2;++j){
+  const base=98+166*j,m=j?Q:0,co=j?green:blue;
+  label(22,30+166*j,j?'Gerstner 波　Q = '+Q.toFixed(2):'正弦波　Q = 0',co);
+  if(!j)label(746,30,'←  波の進む向き','#586e81');
+  const xy=x=>{let [a,b]=position(x,m,t);return [ox+scale*a,base-scale*b]};
+  let path='';
+  for(let i=-260;i<=260;++i){const [a,b]=xy(i/48);path+=(i===-260?'M':'L')+a.toFixed(2)+','+b.toFixed(2)}
+  s+='<path d="'+path+' L1040,'+(base+60)+' H-120 Z" fill="'+(j?'#e0f3ef':'#eaf4fc')+'"/>';
+  s+='<path d="M0,'+base+'H920" stroke="#94b5c3" stroke-dasharray="5 5"/>';
+  s+='<path d="'+path+'" fill="none" stroke="'+co+'" stroke-width="2.8"/>';
+  for(let i=-22;i<=22;++i){const [x,y]=xy(i/4);circle(x,y,3.45,co)}
+  const [x,y]=xy(0);
+  if(m>0)s+='<ellipse cx="460" cy="'+base+'" rx="'+(m*.4*scale)+'" ry="37.6" stroke="'+red+'" opacity=".8" fill="none" stroke-dasharray="4 3" stroke-width="1.8"/>';
+  else s+='<line x1="460" x2="460" y1="'+(base-37.6)+'" y2="'+(base+37.6)+'" stroke="'+red+'" stroke-width="1.6" stroke-dasharray="5 3"/>';
+  circle(ox,base,2.3,red);circle(x,y,8,'white');circle(x,y,6,red);
+ }
+ $('plot').innerHTML=s;
+ const [x,y]=position(0,Q,t);
+ $('point').textContent='X = '+fixed(x)+'　Y = '+fixed(y);
+ $('qout').textContent=Q.toFixed(2);$('tout').textContent=t.toFixed(2)+' 秒';tm.value=t;
+}
+let handle=0;
+function stop(){running=false;cancelAnimationFrame(handle);play.textContent='再生'}
+function tick(now){if(!running)return;t=(t+(now-previous)/1000)%8;previous=now;plot();handle=requestAnimationFrame(tick)}
+play.onclick=()=>{if(running){stop();return}running=true;previous=performance.now();play.textContent='一時停止';handle=requestAnimationFrame(tick)};
+$('step').onclick=()=>{stop();t=(t+2)%8;plot()};
+$('reset').onclick=()=>{stop();q.value=1;t=0;plot()};
+tm.oninput=()=>{stop();t=Number(tm.value);plot()};q.oninput=plot;plot();
+</script></html>
