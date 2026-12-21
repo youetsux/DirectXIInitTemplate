@@ -3,35 +3,46 @@
 
 #include <cmath>
 
+DirectX::SimpleMath::Vector3 WaterGridSettings::GetPosition(
+    unsigned int x, unsigned int z) const
+{
+    return DirectX::SimpleMath::Vector3(
+        (static_cast<float>(x) - 0.5f * (width - 1)) * cellSize,
+        0.0f,
+        (static_cast<float>(z) - 0.5f * (depth - 1)) * cellSize
+    );
+}
+
 WaterSurface::WaterSurface(const WaterGridSettings& settings)
 {
     gridSettings = settings;
     world = DirectX::SimpleMath::Matrix::Identity;
     totalTime = 0.0f;
 
+    const float amplitudeScale = 1.55f;
     waveParameters =
     {
         {
             DirectX::SimpleMath::Vector2(1.0f, 0.2f),
-            0.16f,
+            0.16f * amplitudeScale,
             4.5f,
             0.70f
         },
         {
             DirectX::SimpleMath::Vector2(-0.5f, 1.0f),
-            0.10f,
+            0.10f * amplitudeScale,
             2.8f,
             0.50f
         },
         {
             DirectX::SimpleMath::Vector2(1.0f, -1.0f),
-            0.055f,
+            0.055f * amplitudeScale,
             1.6f,
             0.35f
         },
         {
             DirectX::SimpleMath::Vector2(-1.0f, -0.5f),
-            0.025f,
+            0.025f * amplitudeScale,
             0.9f,
             0.25f
         }
@@ -52,13 +63,8 @@ WaterSurface::WaterSurface(const WaterGridSettings& settings)
         6;
 
     vertices.resize(vertexCount);
-    heights.resize(vertexCount);
     indices.reserve(indexCount);
 
-    float gridWidth =
-        static_cast<float>(settings.width - 1) * settings.cellSize;
-    float gridDepth =
-        static_cast<float>(settings.depth - 1) * settings.cellSize;
     float textureRepeat = 8.0f;
 
     for (unsigned int z = 0; z < settings.depth; z++)
@@ -68,12 +74,6 @@ WaterSurface::WaterSurface(const WaterGridSettings& settings)
             unsigned int vertexIndex = z * settings.width + x;
             WaterVertex& vertex = vertices[vertexIndex];
 
-            vertex.position = DirectX::SimpleMath::Vector3(
-                static_cast<float>(x) * settings.cellSize - gridWidth * 0.5f,
-                0.0f,
-                static_cast<float>(z) * settings.cellSize - gridDepth * 0.5f
-            );
-            vertex.normal = DirectX::SimpleMath::Vector3::UnitY;
             vertex.textureCoordinate = DirectX::SimpleMath::Vector2(
                 static_cast<float>(x) /
                     static_cast<float>(settings.width - 1) * textureRepeat,
@@ -124,97 +124,63 @@ void WaterSurface::Update(float elapsedTime)
 
     totalTime += elapsedTime;
 
+    using DirectX::SimpleMath::Vector3;
+
+    // Gerstner波の水平変位の倍率。0なら上下移動だけになる。
+    const float steepness = 1.0f;
+
     for (unsigned int z = 0; z < gridSettings.depth; z++)
     {
         for (unsigned int x = 0; x < gridSettings.width; x++)
         {
-            unsigned int vertexIndex = z * gridSettings.width + x;
-            WaterVertex& vertex = vertices[vertexIndex];
+            // 前フレームの変位が累積しないよう、必ず元の格子点から計算する。
+            const Vector3 basePosition = gridSettings.GetPosition(x, z);
+            Vector3 position = basePosition;
+            Vector3 tangentX = Vector3::UnitX;
+            Vector3 tangentZ = Vector3::UnitZ;
 
-            float height = 0.0f;
-
-            for (unsigned int waveIndex = 0;
-                waveIndex < waveParameters.size();
-                waveIndex++)
+            for (const WaveParameter& wave : waveParameters)
             {
-                const WaveParameter& wave =
-                    waveParameters[waveIndex];
-
                 if (wave.wavelength <= 0.0f)
                 {
                     continue;
                 }
 
-                float waveNumber =
-                    DirectX::XM_2PI / wave.wavelength;
-                float distance =
-                    vertex.position.x * wave.direction.x +
-                    vertex.position.z * wave.direction.y;
-                float phase = waveNumber *
-                    (distance + totalTime * wave.speed);
+                const float dx = wave.direction.x;
+                const float dz = wave.direction.y;
+                const float waveNumber = DirectX::XM_2PI / wave.wavelength;
+                const float distance = basePosition.x * dx + basePosition.z * dz;
+                const float phase = waveNumber * (distance + totalTime * wave.speed);
+                const float sine = std::sin(phase);
+                const float cosine = std::cos(phase);
+                const float horizontal = steepness * wave.amplitude;
 
-                height += std::sin(phase) * wave.amplitude;
+                // 山では頂点が集まり、谷では広がるように水平にも動かす。
+                position.x += horizontal * dx * cosine;
+                position.y += wave.amplitude * sine;
+                position.z += horizontal * dz * cosine;
+
+                // 変位を位相で微分し、X方向とZ方向の接線に加える。
+                const Vector3 derivative(
+                    -horizontal * dx * sine,
+                    wave.amplitude * cosine,
+                    -horizontal * dz * sine
+                );
+                tangentX += derivative * (dx * waveNumber);
+                tangentZ += derivative * (dz * waveNumber);
             }
 
-            heights[vertexIndex] = height;
-            vertex.position.y = height;
-        }
-    }
-
-    for (unsigned int z = 0; z < gridSettings.depth; z++)
-    {
-        for (unsigned int x = 0; x < gridSettings.width; x++)
-        {
-            unsigned int leftX = x;
-            unsigned int rightX = x;
-            unsigned int backZ = z;
-            unsigned int frontZ = z;
-
-            if (x > 0)
-            {
-                leftX = x - 1;
-            }
-
-            if (x + 1 < gridSettings.width)
-            {
-                rightX = x + 1;
-            }
-
-            if (z > 0)
-            {
-                backZ = z - 1;
-            }
-
-            if (z + 1 < gridSettings.depth)
-            {
-                frontZ = z + 1;
-            }
-
-            float leftHeight =
-                heights[z * gridSettings.width + leftX];
-            float rightHeight =
-                heights[z * gridSettings.width + rightX];
-            float backHeight =
-                heights[backZ * gridSettings.width + x];
-            float frontHeight =
-                heights[frontZ * gridSettings.width + x];
-
-            DirectX::SimpleMath::Vector3 normal(
-                leftHeight - rightHeight,
-                2.0f * gridSettings.cellSize,
-                backHeight - frontHeight
-            );
-            normal.Normalize();
-
-            unsigned int vertexIndex = z * gridSettings.width + x;
-            vertices[vertexIndex].normal = normal;
+            WaterVertex& vertex = vertices[z * gridSettings.width + x];
+            vertex.position = position;
+            vertex.normal = tangentZ.Cross(tangentX);
+            vertex.normal.Normalize();
         }
     }
 }
-
 void WaterSurface::SetWaveParameters(
     const std::vector<WaveParameter>& newWaveParameters)
 {
+    const float amplitudeScale = 1.55f;
     waveParameters = newWaveParameters;
     NormalizeWaveDirections();
     Update(0.0f);
@@ -243,6 +209,11 @@ const unsigned int* WaterSurface::GetIndices() const
 unsigned int WaterSurface::GetIndexCount() const
 {
     return static_cast<unsigned int>(indices.size());
+}
+
+float WaterSurface::GetTotalTime() const
+{
+    return totalTime;
 }
 
 const WaterGridSettings& WaterSurface::GetGridSettings() const

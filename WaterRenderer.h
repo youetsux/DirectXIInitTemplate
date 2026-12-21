@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include <SimpleMath.h>
+
 class WaterSurface;
 
 namespace WaterRenderer
@@ -7,5 +9,9 @@ namespace WaterRenderer
     bool Initialize(const WaterSurface& waterSurface);
     void Release();
 
-    void Draw(const WaterSurface& waterSurface);
+    void Draw(
+        const WaterSurface& waterSurface,
+        const DirectX::SimpleMath::Vector3& cameraPosition,
+        bool showFresnel,
+        bool showRipples);
 }

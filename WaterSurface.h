@@ -9,6 +9,9 @@ struct WaterGridSettings
     unsigned int width;
     unsigned int depth;
     float cellSize;
+
+    // 波による変位を加える前の格子点を返す。
+    DirectX::SimpleMath::Vector3 GetPosition(unsigned int x, unsigned int z) const;
 };
 
 struct WaterVertex
@@ -44,6 +47,7 @@ public:
     const unsigned int* GetIndices() const;
     unsigned int GetIndexCount() const;
 
+    float GetTotalTime() const;
     const WaterGridSettings& GetGridSettings() const;
     const DirectX::SimpleMath::Matrix& GetWorld() const;
 
@@ -51,7 +55,6 @@ private:
     WaterGridSettings gridSettings;
     std::vector<WaterVertex> vertices;
     std::vector<unsigned int> indices;
-    std::vector<float> heights;
     std::vector<WaveParameter> waveParameters;
     DirectX::SimpleMath::Matrix world;
     float totalTime;

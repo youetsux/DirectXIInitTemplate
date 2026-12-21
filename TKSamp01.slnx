@@ -3,6 +3,6 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="DirectXTK/DirectXTK_Desktop_2026.vcxproj" />
-  <Project Path="TKSamp01.vcxproj" />
+  <Project Path="DirectXTK/DirectXTK_Desktop_2026.vcxproj" Id="e0b52ae7-e160-4d32-bf3f-910b785e5a8e" />
+  <Project Path="TKSamp01.vcxproj" Id="78b31e45-8a99-452c-a192-9e7642a15b57" />
 </Solution>
