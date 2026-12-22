@@ -12,7 +12,7 @@ cbuffer WaterConstants : register(b1)
     uint showFresnel;
     float waveTime;
     float rippleStrength;
-    float padding;
+    uint useOceanColor;
 };
 
 Texture2D seabedTexture : register(t0);
@@ -121,8 +121,14 @@ float4 PSMain(PixelInput input) : SV_TARGET
     float skyHeight = sqrt(saturate(reflectionDirection.y));
     float3 reflectionColor = lerp(horizonColor, zenithColor, skyHeight);
 
-    // 正面では海底が透け、浅い角度では空の反射が強くなる。（あんまり効果でない）
-    float3 water = waterColor.rgb * brightness * waterColor.a;
+    float3 tint = waterColor.rgb;
+    if (useOceanColor != 0)
+    {
+        // 谷は濃い青、光の通る波頭は青緑に寄せる。
+        float crest = smoothstep(-0.18f, 0.45f, input.worldPosition.y);
+        tint = lerp(tint, float3(0.035f, 0.46f, 0.50f), crest);
+    }
+    float3 water = tint * brightness * waterColor.a;
     float3 color = lerp(water, reflectionColor, fresnel) + specular;
     float opacity = lerp(waterColor.a, 1.0f, fresnel);
     return float4(color, opacity);

@@ -12,7 +12,7 @@ cbuffer WaterConstants : register(b1)
     uint showFresnel;
     float waveTime;
     float rippleStrength;
-    float padding;
+    uint useOceanColor;
 };
 
 struct VertexInput

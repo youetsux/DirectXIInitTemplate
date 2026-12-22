@@ -9,6 +9,7 @@ struct WaterGridSettings
     unsigned int width;
     unsigned int depth;
     float cellSize;
+    float centerZ = 0.0f; // 格子の中心のZ座標
 
     // 波による変位を加える前の格子点を返す。
     DirectX::SimpleMath::Vector3 GetPosition(unsigned int x, unsigned int z) const;
@@ -27,6 +28,11 @@ struct WaveParameter
     float amplitude;
     float wavelength;
     float speed;
+    float nearAmplitudeScale = 1.0f; // 手前の振幅倍率
+    float farAmplitudeScale = 1.0f;  // 奥の振幅倍率
+    float lodStart = 6.4f;           // 振幅を変え始める距離
+    float lodEnd = 9.8f;             // 奥の倍率に達する距離
+    float farFrequencyScaleZ = 1.0f; // 奥の端でのZ方向の空間周波数倍率
 };
 
 class WaterSurface
@@ -35,6 +41,8 @@ public:
     explicit WaterSurface(const WaterGridSettings& settings);
 
     bool IsValid() const;
+    void SetWaveLod(const DirectX::SimpleMath::Vector3& cameraPosition, bool enabled);
+    void SetDepthFrequencyEnabled(bool enabled);
     void Update(float elapsedTime);
 
     void SetWaveParameters(
@@ -58,6 +66,9 @@ private:
     std::vector<WaveParameter> waveParameters;
     DirectX::SimpleMath::Matrix world;
     float totalTime;
+    DirectX::SimpleMath::Vector3 lodCameraPosition = DirectX::SimpleMath::Vector3::Zero;
+    bool waveLodEnabled = false;
+    bool depthFrequencyEnabled = false;
 
     void NormalizeWaveDirections();
 };

@@ -89,6 +89,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <Content Include="background_sky.png">
+      <Filter>リソース ファイル</Filter>
+    </Content>
     <Content Include="WaterPS.hlsl">
       <Filter>シェーダー ファイル</Filter>
     </Content>

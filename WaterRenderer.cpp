@@ -9,6 +9,14 @@
 #include "TextureResource.h"
 #include "WaterSurface.h"
 
+#include <BufferHelpers.h>
+#include <SpriteBatch.h>
+#include <WICTextureLoader.h>
+#include <filesystem>
+#include <memory>
+
+#pragma comment(lib, "windowscodecs.lib")
+
 namespace
 {
     struct SceneConstants
@@ -25,8 +33,14 @@ namespace
         unsigned int showFresnel;
         float waveTime;
         float rippleStrength;
-        float padding;
+        unsigned int useOceanColor;
     };
+
+    ID3D11ShaderResourceView* backgroundTexture = nullptr;
+    ID3D11ShaderResourceView* hazeTexture = nullptr;
+    std::unique_ptr<DirectX::SpriteBatch> backgroundBatch;
+    LONG backgroundWidth = 0;
+    LONG backgroundHeight = 0;
 
     MeshBuffer seabedMesh;
     ShaderPipeline seabedPipeline;
@@ -39,6 +53,94 @@ namespace
     RenderObject waterRenderObject;
     ConstantBuffer<SceneConstants> sceneConstantBuffer;
     ConstantBuffer<WaterConstants> waterConstantBuffer;
+
+    // 画像はHLSLと同様、実行ファイルと同じディレクトリに置く。
+    bool LoadBackground(ID3D11Device* device)
+    {
+        wchar_t path[MAX_PATH] = {};
+        DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        if (length == 0 || length >= MAX_PATH)
+        {
+            return false;
+        }
+        std::filesystem::path imagePath(path);
+        imagePath.replace_filename(L"background_sky.png");
+
+        // 出力先はUNORMなので、PNGの色をそのまま表示する。
+        ID3D11Resource* image = nullptr;
+        HRESULT result = DirectX::CreateWICTextureFromFileEx(
+            device, imagePath.c_str(), 0, D3D11_USAGE_DEFAULT,
+            D3D11_BIND_SHADER_RESOURCE, 0, 0, DirectX::WIC_LOADER_IGNORE_SRGB,
+            &image, &backgroundTexture
+        );
+        if (FAILED(result))
+        {
+            return false;
+        }
+
+        D3D11_TEXTURE2D_DESC desc = {};
+        static_cast<ID3D11Texture2D*>(image)->GetDesc(&desc);
+        image->Release();
+        backgroundWidth = static_cast<LONG>(desc.Width);
+        backgroundHeight = static_cast<LONG>(desc.Height);
+        backgroundBatch = std::make_unique<DirectX::SpriteBatch>(Direct3D::GetContext());
+        return true;
+    }
+
+    bool CreateHazeTexture(ID3D11Device* device)
+    {
+        // 水平線で最も濃く、上下の端で透明になる1列のグラデーション。
+        const int halfHeight = 64;
+        const int height = halfHeight * 2 + 1;
+        const float opacity = 0.80f;
+        unsigned int pixels[height] = {};
+        for (int y = 0; y < height; y++)
+        {
+            const float t = static_cast<float>(y - halfHeight) / halfHeight;
+            const float weight = 1.0f - t * t;
+            const float alpha = opacity * weight * weight;
+
+            // SpriteBatchの標準ブレンドに合わせて、色にもアルファを掛ける。
+            const unsigned int r = static_cast<unsigned int>(182 * alpha);
+            const unsigned int g = static_cast<unsigned int>(208 * alpha);
+            const unsigned int b = static_cast<unsigned int>(229 * alpha);
+            const unsigned int a = static_cast<unsigned int>(255 * alpha);
+            pixels[y] = r | (g << 8) | (b << 16) | (a << 24);
+        }
+
+        D3D11_SUBRESOURCE_DATA data = {};
+        data.pSysMem = pixels;
+        data.SysMemPitch = sizeof(unsigned int);
+        return SUCCEEDED(DirectX::CreateTextureFromMemory(
+            device, 1, height, DXGI_FORMAT_R8G8B8A8_UNORM, data, nullptr, &hazeTexture
+        ));
+    }
+
+    void EndSprites(ID3D11DeviceContext* context)
+    {
+        backgroundBatch->End();
+
+        // SpriteBatchが変更した合成と深度の設定を3D描画用に戻す。
+        context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        context->OMSetDepthStencilState(nullptr, 0);
+        ID3D11ShaderResourceView* empty = nullptr;
+        context->PSSetShaderResources(0, 1, &empty);
+    }
+
+    void DrawBackground(ID3D11DeviceContext* context, LONG width, LONG skyBottom)
+    {
+        if (skyBottom <= 0)
+        {
+            return;
+        }
+
+        // 画像の縦横比を保ち、雲が見える下側を波の奥に合わせる。
+        const LONG scaledHeight = MulDiv(backgroundHeight, width, backgroundWidth);
+        const RECT target = { 0, skyBottom - scaledHeight, width, skyBottom };
+        backgroundBatch->Begin();
+        backgroundBatch->Draw(backgroundTexture, target);
+        EndSprites(context);
+    }
 
     bool CreateSeabedMesh(ID3D11Device* device, const WaterSurface& waterSurface)
     {
@@ -269,11 +371,31 @@ bool WaterRenderer::Initialize(const WaterSurface& waterSurface)
         return false;
     }
 
+    if (!LoadBackground(device))
+    {
+        OutputDebugStringW(L"background_sky.png を読み込めないため、単色の背景を使用します。\n");
+    }
+    else if (!CreateHazeTexture(device))
+    {
+        OutputDebugStringW(L"水平線の霞を作成できませんでした。\n");
+    }
+
     return true;
 }
 
 void WaterRenderer::Release()
 {
+    backgroundBatch.reset();
+    if (hazeTexture != nullptr)
+    {
+        hazeTexture->Release();
+        hazeTexture = nullptr;
+    }
+    if (backgroundTexture != nullptr)
+    {
+        backgroundTexture->Release();
+        backgroundTexture = nullptr;
+    }
     waterRenderObject.Reset();
     seabedRenderObject.Reset();
     if (waterBlendState != nullptr)
@@ -294,7 +416,10 @@ void WaterRenderer::Draw(
     const WaterSurface& waterSurface,
     const DirectX::SimpleMath::Vector3& cameraPosition,
     bool showFresnel,
-    bool showRipples)
+    bool showRipples,
+    bool showBackground,
+    bool showHaze,
+    bool useOceanColor)
 {
     ID3D11DeviceContext* deviceContext = Direct3D::GetContext();
 
@@ -336,7 +461,16 @@ void WaterRenderer::Draw(
     sceneConstants.lightDirection = Vector4(0.3f, 1.0f, -1.0f, 0.0f);
 
     WaterConstants waterConstants = {};
-    waterConstants.color = Vector4(0.02f, 0.42f, 0.62f, 0.32f);
+    waterConstants.useOceanColor = static_cast<unsigned int>(useOceanColor);
+    if (useOceanColor)
+    {
+        // 深い海は海底が透けない青を基調にする。
+        waterConstants.color = Vector4(0.012f, 0.185f, 0.30f, 1.0f);
+    }
+    else
+    {
+        waterConstants.color = Vector4(0.02f, 0.42f, 0.62f, 0.32f);
+    }
     waterConstants.showFresnel = static_cast<unsigned int>(showFresnel);
     waterConstants.world = waterSurface.GetWorld();
     waterConstants.waveTime = waterSurface.GetTotalTime();
@@ -351,18 +485,44 @@ void WaterRenderer::Draw(
         return;
     }
 
+    // 背景を先に描画し、続いて3D用の定数バッファを設定する。
+    RECT hazeArea = {};
+    if (showBackground && !showFresnel && backgroundBatch)
+    {
+        const Vector3 farEdge = waterSurface.GetGridSettings().GetPosition(0, 0);
+        const Vector3 projected = Vector3::Transform(farEdge, sceneConstants.viewProjection);
+        D3D11_VIEWPORT viewport = {};
+        UINT count = 1;
+        deviceContext->RSGetViewports(&count, &viewport);
+        const LONG width = static_cast<LONG>(viewport.Width);
+        const LONG height = static_cast<LONG>(viewport.Height);
+        const LONG edgeY = static_cast<LONG>((1.0f - projected.y) * 0.5f * height);
+
+        // 波の谷で隙間ができないように空を少し下まで描き、霞は水面の奥端に合わせる。
+        DrawBackground(deviceContext, width, edgeY + height / 24);
+        const LONG radius = height / 32; // 画面高768pxで水平線の上下各24px
+        hazeArea = { 0, edgeY - radius, width, edgeY + radius };
+    }
+
     sceneConstantBuffer.SetVertexShader(deviceContext, 0);
     waterConstantBuffer.SetVertexShader(deviceContext, 1);
 
     sceneConstantBuffer.SetPixelShader(deviceContext, 0);
     waterConstantBuffer.SetPixelShader(deviceContext, 1);
 
-    // 不透明な海底を先に描き、その上に半透明の水面を重ねる。
-    if (!showFresnel)
+    // 透過表示のときだけ海底を先に描き、半透明の水面を重ねる。
+    if (!showFresnel && !useOceanColor)
     {
         seabedRenderObject.Draw(deviceContext);
         deviceContext->OMSetBlendState(waterBlendState, nullptr, 0xffffffff);
     }
     waterRenderObject.Draw(deviceContext);
     deviceContext->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+
+    if (showHaze && hazeTexture != nullptr && hazeArea.bottom > 0)
+    {
+        backgroundBatch->Begin();
+        backgroundBatch->Draw(hazeTexture, hazeArea);
+        EndSprites(deviceContext);
+    }
 }

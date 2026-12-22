@@ -13,5 +13,8 @@ namespace WaterRenderer
         const WaterSurface& waterSurface,
         const DirectX::SimpleMath::Vector3& cameraPosition,
         bool showFresnel,
-        bool showRipples);
+        bool showRipples,
+        bool showBackground,
+        bool showHaze,
+        bool useOceanColor);
 }
