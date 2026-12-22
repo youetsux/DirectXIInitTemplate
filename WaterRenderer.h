@@ -14,6 +14,7 @@ namespace WaterRenderer
         const DirectX::SimpleMath::Vector3& cameraPosition,
         bool showFresnel,
         bool showRipples,
+        unsigned int rippleTest,
         bool showBackground,
         bool showHaze,
         bool useOceanColor);

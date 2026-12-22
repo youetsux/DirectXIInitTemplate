@@ -52,6 +52,7 @@ static int Run()
     bool useOceanColor = true;
     bool showFresnel = false;
     bool showRipples = true;
+    unsigned int rippleTest = 0;
     bool enableWaveLod = true;
     bool enableDepthFrequency = true;
 
@@ -99,6 +100,13 @@ static int Run()
             showRipples = !showRipples;
         }
 
+        // T: normal -> no filtering -> no filtering or phase -> no phase.
+        if (Input::Key::IsDown('T'))
+        {
+            rippleTest = (rippleTest + 1u) % 4u;
+            showRipples = true;
+        }
+
         if (Input::Key::IsDown('L'))
         {
             enableWaveLod = !enableWaveLod;
@@ -134,7 +142,7 @@ static int Run()
         Direct3D::BeginDraw();
 
         WaterRenderer::Draw(
-            waterSurface, cameraPosition, showFresnel, showRipples,
+            waterSurface, cameraPosition, showFresnel, showRipples, rippleTest,
             showBackground, showHaze, useOceanColor
         );
 

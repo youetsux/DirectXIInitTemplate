@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "ShaderPipeline.h"
 
 #include <d3dcompiler.h>
@@ -201,34 +201,12 @@ bool ShaderPipeline::Initialize(
         return false;
     }
 
-    ID3DBlob* pixelShaderBlob = nullptr;
-
-    if (!CompileShader(
-        settings.pixelShaderFile,
-        settings.pixelShaderEntryPoint,
-        settings.pixelShaderModel,
-        &pixelShaderBlob))
+    if (!CreatePixelShader(device, settings.pixelShaderFile,
+        settings.pixelShaderEntryPoint, settings.pixelShaderModel, &pixelShader))
     {
         Release();
         return false;
     }
-
-    result = device->CreatePixelShader(
-        pixelShaderBlob->GetBufferPointer(),
-        pixelShaderBlob->GetBufferSize(),
-        nullptr,
-        &pixelShader
-    );
-
-    pixelShaderBlob->Release();
-    pixelShaderBlob = nullptr;
-
-    if (FAILED(result))
-    {
-        Release();
-        return false;
-    }
-
     result = device->CreateRasterizerState(
         &settings.rasterizerDesc,
         &rasterizerState
@@ -294,4 +272,19 @@ bool ShaderPipeline::IsValid() const
     }
 
     return true;
+}
+
+bool ShaderPipeline::CreatePixelShader(
+    ID3D11Device* device, const wchar_t* file, const char* entry,
+    const char* model, ID3D11PixelShader** shader)
+{
+    ID3DBlob* blob = nullptr;
+    if (!CompileShader(file, entry, model, &blob))
+    {
+        return false;
+    }
+    HRESULT result = device->CreatePixelShader(
+        blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, shader);
+    blob->Release();
+    return SUCCEEDED(result);
 }

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <d3d11.h>
 
@@ -30,6 +30,9 @@ public:
     bool Initialize(
         ID3D11Device* device,
         const ShaderPipelineSettings& settings);
+    static bool CreatePixelShader(
+        ID3D11Device* device, const wchar_t* file, const char* entry,
+        const char* model, ID3D11PixelShader** shader);
     void Release();
 
     void Set(ID3D11DeviceContext* deviceContext) const;

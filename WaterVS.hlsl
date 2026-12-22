@@ -3,6 +3,8 @@ cbuffer SceneConstants : register(b0)
     row_major float4x4 viewProjection;
     float4 cameraPosition;
     float4 lightDirection;
+    row_major float4x4 clipToWorldDirection;
+    float4 skySettings; // haze enabled, half horizontal projection scale, image W/H, far edge slope
 };
 
 cbuffer WaterConstants : register(b1)
@@ -13,6 +15,7 @@ cbuffer WaterConstants : register(b1)
     float waveTime;
     float rippleStrength;
     uint useOceanColor;
+    uint rippleTest;
 };
 
 struct VertexInput

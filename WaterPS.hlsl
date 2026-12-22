@@ -3,6 +3,8 @@ cbuffer SceneConstants : register(b0)
     row_major float4x4 viewProjection;
     float4 cameraPosition;
     float4 lightDirection;
+    row_major float4x4 clipToWorldDirection;
+    float4 skySettings; // haze enabled, half horizontal projection scale, image W/H, far edge slope
 };
 
 cbuffer WaterConstants : register(b1)
@@ -13,10 +15,42 @@ cbuffer WaterConstants : register(b1)
     float waveTime;
     float rippleStrength;
     uint useOceanColor;
+    uint rippleTest;
 };
 
-Texture2D seabedTexture : register(t0);
-SamplerState seabedSampler : register(s0);
+Texture2D surfaceTexture : register(t0);
+SamplerState surfaceSampler : register(s0);
+
+// Signed height relative to the plane through the eye and the far water edge.
+float EdgeHeight(float3 ray)
+{
+    float2 normal = normalize(float2(1.0f, -skySettings.w));
+    return dot(ray.yz, normal);
+}
+
+float4 ApplyHaze(float4 color, float edgeHeight, bool skyPass)
+{
+    float fade = skyPass ? smoothstep(0.0f, 0.0125f, edgeHeight)
+                         : smoothstep(0.00125f, 0.01125f, abs(edgeHeight));
+    float maxHaze = skyPass ? 1.0f : 0.70f;
+    float haze = skySettings.x * maxHaze * (1.0f - fade);
+    float3 hazeColor = float3(182, 208, 229) / 255.0f;
+    // The water blend state expects premultiplied alpha.
+    return lerp(color, float4(hazeColor, 1.0f), haze);
+}
+
+float4 PSSky(float4 spriteColor : COLOR0, float2 uv : TEXCOORD0) : SV_TARGET
+{
+    float2 ndc = uv * float2(2, -2) + float2(-1, 1);
+    float3 ray = mul(float4(ndc, 1, 1), clipToWorldDirection).xyz;
+    float3 dir = normalize(ray);
+    // Extend the cloud image slightly below the horizon.
+    float height = EdgeHeight(dir);
+    clip(height + 0.10f);
+    float skyV = 1.0f - EdgeHeight(ray) * skySettings.y * skySettings.z;
+    float4 sky = surfaceTexture.Sample(surfaceSampler, float2(uv.x, saturate(skyV)));
+    return ApplyHaze(sky * spriteColor, height, true);
+}
 
 struct PixelInput
 {
@@ -28,7 +62,7 @@ struct PixelInput
 
 float4 PSSeabed(PixelInput input) : SV_TARGET
 {
-    return seabedTexture.Sample(seabedSampler, input.textureCoordinate);
+    return surfaceTexture.Sample(surfaceSampler, input.textureCoordinate);
 }
 
 struct Ripple
@@ -36,15 +70,15 @@ struct Ripple
     float2 direction;
     float wavelength;
     float speed;
-    float slope;    // é«˜ã•ã®æŒ¯å¹…ã«æ³¢æ•°ã‚’æ›ã‘ãŸæœ€å¤§å‚¾æ–œ
+    float slope;    // ‚‚³‚ÌU•‚É”g”‚ğŠ|‚¯‚½Å‘åŒXÎ
     float phase;
 };
 
-// é¢¨å‘ãã‚’ä¸­å¿ƒã«é€²è¡Œæ–¹å‘ã‚’ãšã‚‰ã—ã€æ³¢é•·ã”ã¨ã«é€Ÿã•ã¨åˆæœŸä½ç›¸ã‚’å¤‰ãˆã‚‹ã€‚
+// •—Œü‚«‚ğ’†S‚Éis•ûŒü‚ğ‚¸‚ç‚µA”g’·‚²‚Æ‚É‘¬‚³‚Æ‰ŠúˆÊ‘Š‚ğ•Ï‚¦‚éB
 static const int rippleCount = 10;
 static const Ripple ripples[rippleCount] =
 {
-    // æ–¹å‘ (X, Z)            æ³¢é•·    é€Ÿã•    å‚¾æ–œ    ä½ç›¸
+    // •ûŒü (X, Z)            ”g’·    ‘¬‚³    ŒXÎ    ˆÊ‘Š
     { float2( 0.31f, 1.0f), 0.296f, 0.235f, 0.075f, 0.30f },
     { float2(-0.19f, 1.0f), 0.237f, 0.218f, 0.068f, 3.70f },
     { float2( 0.57f, 1.0f), 0.191f, 0.206f, 0.064f, 1.60f },
@@ -59,6 +93,8 @@ static const Ripple ripples[rippleCount] =
 
 float2 GetRippleSlope(float2 position)
 {
+    bool filterRipples = rippleTest == 0 || rippleTest == 3;
+    bool usePhase = rippleTest < 2;
     float2 slope = float2(0.0f, 0.0f);
     [unroll]
     for (int i = 0; i < rippleCount; ++i)
@@ -67,12 +103,14 @@ float2 GetRippleSlope(float2 position)
         float2 direction = normalize(wave.direction);
         float cycles = dot(position, direction) / wave.wavelength;
 
-        // ç”»é¢ä¸Šã§1å‘¨æœŸãŒæ•°ãƒ”ã‚¯ã‚»ãƒ«ä»¥ä¸‹ã«ãªã‚‹æ³¢ã‚’å¼±ã‚ã€ã¡ã‚‰ã¤ãã‚’æŠ‘ãˆã‚‹ã€‚
-        float weight = 1.0f - smoothstep(0.18f, 0.48f, fwidth(cycles));
-        float phase = 6.2831853f * (cycles - waveTime * wave.speed / wave.wavelength)
-            + wave.phase;
+        // ‰æ–Êã‚Å1üŠú‚ª”ƒsƒNƒZƒ‹ˆÈ‰º‚É‚È‚é”g‚ğã‚ßA‚¿‚ç‚Â‚«‚ğ—}‚¦‚éB
+        //float weight = filterRipples
+        //    ? 1.0f - smoothstep(0.18f, 0.48f, fwidth(cycles)) : 1.0f;
+        float weight = 1.0f;
+        float phase = usePhase ? 6.2831853f * (cycles - waveTime * wave.speed / wave.wavelength)
+            + wave.phase : 0.0f;
 
-        // æ­£å¼¦æ³¢ã‚’Xã¨Zã§å¾®åˆ†ã—ãŸå‚¾æ–œã‚’åˆæˆã™ã‚‹ã€‚
+        // ³Œ·”g‚ğX‚ÆZ‚Å”÷•ª‚µ‚½ŒXÎ‚ğ‡¬‚·‚éB
         slope += direction * wave.slope * cos(phase) * weight;
     }
     return slope;
@@ -80,7 +118,7 @@ float2 GetRippleSlope(float2 position)
 
 float4 PSMain(PixelInput input) : SV_TARGET
 {
-    // é«˜ã•å ´ã®æ³•ç·šã¯ (-dh/dx, 1, -dh/dz) ã«æ¯”ä¾‹ã™ã‚‹ã€‚
+    // ‚‚³ê‚Ì–@ü‚Í (-dh/dx, 1, -dh/dz) ‚É”ä—á‚·‚éB
     float3 normal = input.normal;
     float2 rippleSlope = GetRippleSlope(input.worldPosition.xz);
     normal.xz -= normal.y * rippleSlope * rippleStrength;
@@ -88,11 +126,11 @@ float4 PSMain(PixelInput input) : SV_TARGET
     float3 toLight = normalize(lightDirection.xyz);
     float3 toCamera = normalize(cameraPosition.xyz - input.worldPosition);
 
-    // Schlickã®è¿‘ä¼¼å¼ã€‚æ°´é¢ã‚’æ­£é¢ã‹ã‚‰è¦‹ã‚‹ã¨ç´„2%ã€æµ…ã„è§’åº¦ã»ã©å¼·ãåå°„ã™ã‚‹ã€‚
+    // Schlick‚Ì‹ß—®B…–Ê‚ğ³–Ê‚©‚çŒ©‚é‚Æ–ñ2%Aó‚¢Šp“x‚Ù‚Ç‹­‚­”½Ë‚·‚éB
     float facing = saturate(dot(normal, toCamera));
-    float fresnel = 0.02f + 0.98f * pow(1.0f - facing, 5.0f);
+    float fresnel = 0.05f + 0.98f * pow(1.0f - facing, 5.0f);
 
-    // Fã‚­ãƒ¼ã§ãƒ•ãƒ¬ãƒãƒ«ä¿‚æ•°ã ã‘ã‚’ç™½é»’è¡¨ç¤ºã™ã‚‹ã€‚
+    // FƒL[‚ÅƒtƒŒƒlƒ‹ŒW”‚¾‚¯‚ğ”’••\¦‚·‚éB
     if (showFresnel != 0)
     {
         return float4(fresnel, fresnel, fresnel, 1.0f);
@@ -101,7 +139,7 @@ float4 PSMain(PixelInput input) : SV_TARGET
     float diffuse = saturate(dot(normal, toLight));
     float brightness = 0.35f + diffuse * 0.65f;
 
-    // Blinn-Phongæ³•ã§ã¯å…‰æºæ–¹å‘ã¨è¦–ç·šæ–¹å‘ã®ä¸­é–“ãƒ™ã‚¯ãƒˆãƒ«ã‚’ä½¿ã†ã€‚
+    // Blinn-Phong–@‚Å‚ÍŒõŒ¹•ûŒü‚Æ‹ü•ûŒü‚Ì’†ŠÔƒxƒNƒgƒ‹‚ğg‚¤B
     const float specularPower = 96.0f;
     const float specularStrength = 0.8f;
     float specular = 0.0f;
@@ -112,10 +150,10 @@ float4 PSMain(PixelInput input) : SV_TARGET
             * specularStrength;
     }
 
-    // ã‚«ãƒ¡ãƒ©ã‹ã‚‰æ°´é¢ã¸å‘ã‹ã†è¦–ç·šã‚’ã€æ³¢ã®æ³•ç·šã§åå°„ã•ã›ã‚‹ã€‚
+    // ƒJƒƒ‰‚©‚ç…–Ê‚ÖŒü‚©‚¤‹ü‚ğA”g‚Ì–@ü‚Å”½Ë‚³‚¹‚éB
     float3 reflectionDirection = reflect(-toCamera, normal);
 
-    // æ°´å¹³ç·šä»˜è¿‘ã¯ç™½ãã€ä¸Šç©ºã»ã©é’ããªã‚‹ç©ºã‚’ç°¡æ˜“çš„ã«æ˜ ã™ã€‚ï¼ˆã‚ã‚“ã¾ã‚ŠåŠ¹æœã§ãªã„ï¼‰
+    // …•½ü•t‹ß‚Í”’‚­Aã‹ó‚Ù‚ÇÂ‚­‚È‚é‹ó‚ğŠÈˆÕ“I‚É‰f‚·Bi‚ ‚ñ‚Ü‚èŒø‰Ê‚Å‚È‚¢j
     float3 horizonColor = float3(0.90f, 0.95f, 1.00f);
     float3 zenithColor = float3(0.08f, 0.38f, 0.86f);
     float skyHeight = sqrt(saturate(reflectionDirection.y));
@@ -124,12 +162,12 @@ float4 PSMain(PixelInput input) : SV_TARGET
     float3 tint = waterColor.rgb;
     if (useOceanColor != 0)
     {
-        // è°·ã¯æ¿ƒã„é’ã€å…‰ã®é€šã‚‹æ³¢é ­ã¯é’ç·‘ã«å¯„ã›ã‚‹ã€‚
+        // ’J‚Í”Z‚¢ÂAŒõ‚Ì’Ê‚é”g“ª‚ÍÂ—Î‚ÉŠñ‚¹‚éB
         float crest = smoothstep(-0.18f, 0.45f, input.worldPosition.y);
         tint = lerp(tint, float3(0.035f, 0.46f, 0.50f), crest);
     }
     float3 water = tint * brightness * waterColor.a;
     float3 color = lerp(water, reflectionColor, fresnel) + specular;
     float opacity = lerp(waterColor.a, 1.0f, fresnel);
-    return float4(color, opacity);
+    return ApplyHaze(float4(color, opacity), EdgeHeight(-toCamera), false);
 }
